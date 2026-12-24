@@ -12,6 +12,17 @@ DEFAULT_PBKDF2_ITERATIONS = 1_000_000
 _os_alt_seps: list[str] = list(
     sep for sep in [os.sep, os.path.altsep] if sep is not None and sep != "/"
 )
+# https://chrisdenton.github.io/omnipath/Special%20Dos%20Device%20Names.html
+_windows_device_files = {
+    "AUX",
+    "CON",
+    "CONIN$",
+    "CONOUT$",
+    *(f"COM{c}" for c in "123456789¹²³"),
+    *(f"LPT{c}" for c in "123456789¹²³"),
+    "NUL",
+    "PRN",
+}
 
 
 def gen_salt(length: int) -> str:
@@ -135,6 +146,15 @@ def safe_join(directory: str, *pathnames: str) -> str | None:
     """Safely join zero or more untrusted path components to a base
     directory to avoid escaping the base directory.
 
+    On Windows, special device names such as ``CON`` and ``NUL`` are not
+    allowed in any path segment, regardless of extension, trailing spaces, or
+    an empty alternate data stream (ADS) marker such as ``NUL:``, as this is
+    used for serving files with :func:`.send_from_directory` and those files
+    will hang when read.
+
+    NTFS alternate data streams (ADS) like ``filename:stream`` are
+    allowed. :func:`.secure_filename` will remove the ``:`` when saving.
+
     :param directory: The trusted base directory.
     :param pathnames: The untrusted path components relative to the
         base directory.
@@ -158,6 +178,14 @@ def safe_join(directory: str, *pathnames: str) -> str | None:
             or filename.startswith("/")
             or filename == ".."
             or filename.startswith("../")
+            or (
+                os.name == "nt"
+                and any(
+                    p.partition(":")[0].partition(".")[0].strip().upper()
+                    in _windows_device_files
+                    for p in filename.split("/")
+                )
+            )
         ):
             return None
 
